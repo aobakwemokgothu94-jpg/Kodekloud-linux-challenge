@@ -1,0 +1,121 @@
+# Configure PostgreSQL User & Database in Stratos DC
+
+## Overview
+To prepare the Nautilus infrastructure in **Stratos DC** for an upcoming application deployment, this task provisions a dedicated PostgreSQL role (`kodekloud_top`) and application database (`kodekloud_db7`) on the Nautilus database server (`stdb01`). Full database privileges are granted to the new role without restarting the running PostgreSQL (`13.23`) service.
+
+---
+
+## Architecture & Workflow
+
+- **Jump Host (`jump-host`):** Administrative entry point used by user `thor` to connect via SSH to the target database host.
+- **Database Server (`stdb01`):** Hosts PostgreSQL `13.23`, accessed via user `peter` with `sudo` privileges to invoke the `postgres` administrative superuser role (`sudo -u postgres psql`).
+- **Database Provisioning (`kodekloud_db7`):** Created as a UTF-8 database owned by `postgres` with `ALL PRIVILEGES` (`CTc` — Connect, Temporary, Create) granted to login role `kodekloud_top`.
+
+---
+
+## Infrastructure Inventory
+
+| Server Role | Hostname | SSH User | DB Admin User | Target Database | Target DB Role |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Jump Host** | `jump-host` | `thor` | N/A | N/A | N/A |
+| **Database Server** | `stdb01` | `peter` | `postgres` | `kodekloud_db7` | `kodekloud_top` |
+
+---
+
+## Step-by-Step Implementation
+
+### 1. Connect to the Nautilus Database Server (`stdb01`)
+Establish an SSH session from `jump-host` to `stdb01` using user `peter`:
+
+```bash
+ssh peter@stdb01
+2. Launch the Interactive PostgreSQL Shell (psql)
+Switch to the built-in postgres system account and open the psql CLI without restarting or reloading the database service:
+
+Bash
+sudo -u postgres psql
+3. Provision the Role, Database & Privileges
+Execute the SQL DDL/DCL statements inside the postgres=# prompt to create the role with its password, create the database, and assign full privileges:
+
+SQL
+CREATE USER kodekloud_top WITH PASSWORD 'dCV3szSGNA';
+CREATE DATABASE kodekloud_db7;
+GRANT ALL PRIVILEGES ON DATABASE kodekloud_db7 TO kodekloud_top;
+4. Audit Roles & Databases and Exit
+Verify the newly created role and database access privileges using psql meta-commands, then exit cleanly:
+
+SQL
+\du
+\l
+\q
+Disconnect from stdb01:
+
+Bash
+exit
+Terminal Execution Preview
+Plaintext
+thor@jump-host ~$ ssh peter@stdb01
+The authenticity of host 'stdb01 (10.244.97.178)' can't be established.
+ED25519 key fingerprint is SHA256:3Qn2d88AaaHp+7pTTLxFrJT9fheOnR648GuuKwyAY6U.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added 'stdb01' (ED25519) to the list of known hosts.
+peter@stdb01's password: 
+[peter@stdb01 ~]$ sudo -u postgres psql
+
+We trust you have received the usual lecture from the local System
+Administrator. It usually boils down to these three things:
+
+    #1) Respect the privacy of others.
+    #2) Think before you type.
+    #3) With great power comes great responsibility.
+
+[sudo] password for peter: 
+could not change directory to "/home/peter": Permission denied
+psql (13.23)
+Type "help" for help.
+
+postgres=# CREATE USER kodekloud_top WITH PASSWORD 'dCV3szSGNA';
+CREATE ROLE
+postgres=# CREATE DATABASE kodekloud_db7;
+CREATE DATABASE
+postgres=# GRANT ALL PRIVILEGES ON DATABASE kodekloud_db7 TO kodekloud_top;
+GRANT
+postgres=# \du
+                                     List of roles
+   Role name   |                         Attributes                         | Member of 
+---------------+------------------------------------------------------------+-----------
+ kodekloud_top |                                                            | {}
+ postgres      | Superuser, Create role, Create DB, Replication, Bypass RLS | {}
+
+postgres=# \l
+                                  List of databases
+     Name      |  Owner   | Encoding | Collate | Ctype  |     Access privileges      
+---------------+----------+----------+---------+--------+----------------------------
+ kodekloud_db7 | postgres | UTF8     | C.utf8  | C.utf8 | =Tc/postgres              +
+               |          |          |         |        | postgres=CTc/postgres     +
+               |          |          |         |        | kodekloud_top=CTc/postgres
+ postgres      | postgres | UTF8     | C.utf8  | C.utf8 | 
+ template0     | postgres | UTF8     | C.utf8  | C.utf8 | =c/postgres               +
+               |          |          |         |        | postgres=CTc/postgres
+ template1     | postgres | UTF8     | C.utf8  | C.utf8 | =c/postgres               +
+               |          |          |         |        | postgres=CTc/postgres
+(4 rows)
+
+postgres=# \q
+[peter@stdb01 ~]$ exit
+logout
+Connection to stdb01 closed.
+thor@jump-host ~$ 
+Verification & Command Reference
+Command / Meta-Command	Purpose	Expected Verification Output
+sudo -u postgres psql	Authenticates as the local postgres superuser and opens psql.	psql (13.23) prompt (postgres=#).
+CREATE USER ... WITH PASSWORD ...	Creates a login-enabled PostgreSQL role with an encrypted password.	CREATE ROLE
+CREATE DATABASE kodekloud_db7;	Initializes a new UTF-8 database instance.	CREATE DATABASE
+GRANT ALL PRIVILEGES ...	Grants Connect (c), Temporary (T), and Create (C) rights on the database.	GRANT
+\du	Lists all database roles and attributes.	Displays kodekloud_top in the roles table.
+\l	Lists all databases and their access control lists (ACLs).	Displays kodekloud_db7 with kodekloud_top=CTc/postgres.
+Operational Notes
+Observation / Constraint	Explanation
+could not change directory to "/home/peter": Permission denied	Expected informational message when running sudo -u postgres from /home/peter, as the postgres OS user does not own peter's home directory; does not affect psql execution.
+No service restart performed	Role creation, database creation, and GRANT statements take effect immediately in PostgreSQL without requiring systemctl restart postgresql.
