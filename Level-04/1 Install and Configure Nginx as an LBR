@@ -1,0 +1,158 @@
+Markdown
+# Configure Nginx Load Balancer (LBR) in Stratos DC
+
+## Overview
+To mitigate performance degradation caused by increasing web traffic on the Nautilus production infrastructure in **Stratos DC**, this task completes the final phase of the high-availability (HA) migration by configuring an **Nginx** reverse proxy and round-robin load balancer (`stlb01`). The load balancer listens on port `80` and distributes incoming HTTP requests across all three backend Apache (`httpd`) application servers (`stapp01`, `stapp02`, and `stapp03`) running on port `5004`.
+
+---
+
+## Architecture & Traffic Flow
+
+- **Client / Jump Host (`jump-host`):** Sends HTTP requests to `http://stlb01:80`.
+- **Load Balancer (`stlb01`):** Runs Nginx listening on TCP port `80`, forwarding requests via an `upstream backend_apps` pool using round-robin scheduling.
+- **Backend App Servers (`stapp01`, `stapp02`, `stapp03`):** Run Apache (`httpd`) listening on their pre-configured port `5004`, serving `Welcome to xFusionCorp Industries!`.
+
+---
+
+## Infrastructure Inventory
+
+| Server Role | Hostname | User | Target Port | Service |
+| :--- | :--- | :--- | :--- | :--- |
+| **Load Balancer** | `stlb01` | `loki` | `80` | `nginx` |
+| **App Server 1** | `stapp01` | `tony` | `5004` | `httpd` |
+| **App Server 2** | `stapp02` | `steve` | `5004` | `httpd` |
+| **App Server 3** | `stapp03` | `banner` | `5004` | `httpd` |
+
+---
+
+## Step-by-Step Implementation
+
+### 1. Audit Apache Port & Service Status on App Servers
+Verify the existing `Listen` port and confirm `httpd` is active across all three application servers without modifying their configuration:
+
+```bash
+sshpass -p 'Ir0nM@n' ssh -o StrictHostKeyChecking=no tony@stapp01 "echo 'Ir0nM@n' | sudo -S grep -E '^Listen' /etc/httpd/conf/httpd.conf && echo 'Ir0nM@n' | sudo -S systemctl is-active httpd"
+sshpass -p 'Am3ric@' ssh -o StrictHostKeyChecking=no steve@stapp02 "echo 'Am3ric@' | sudo -S grep -E '^Listen' /etc/httpd/conf/httpd.conf && echo 'Am3ric@' | sudo -S systemctl is-active httpd"
+sshpass -p 'BigGr33n' ssh -o StrictHostKeyChecking=no banner@stapp03 "echo 'BigGr33n' | sudo -S grep -E '^Listen' /etc/httpd/conf/httpd.conf && echo 'BigGr33n' | sudo -S systemctl is-active httpd"
+2. Install Nginx on Load Balancer (stlb01)
+Install the nginx package on stlb01:
+
+Bash
+sshpass -p 'Mischi3f' ssh -o StrictHostKeyChecking=no loki@stlb01 "echo 'Mischi3f' | sudo -S yum install -y nginx"
+3. Configure /etc/nginx/nginx.conf & Restart Nginx
+Back up the default configuration, write the load-balancing upstream and proxy_pass blocks directly inside the http context of /etc/nginx/nginx.conf, validate syntax, and restart the service:
+
+Bash
+sshpass -p 'Mischi3f' ssh -o StrictHostKeyChecking=no loki@stlb01 "echo 'Mischi3f' | sudo -S cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bak && echo 'Mischi3f' | sudo -S bash -c 'printf \"user nginx;\nworker_processes auto;\nerror_log /var/log/nginx/error.log notice;\npid /run/nginx.pid;\ninclude /usr/share/nginx/modules/*.conf;\nevents {\n    worker_connections 1024;\n}\nhttp {\n    include /etc/nginx/mime.types;\n    default_type application/octet-stream;\n    upstream backend_apps {\n        server stapp01:5004;\n        server stapp02:5004;\n        server stapp03:5004;\n    }\n    server {\n        listen 80;\n        listen [::]:80;\n        server_name _;\n        location / {\n            proxy_pass http://backend_apps;\n        }\n    }\n}\n\" > /etc/nginx/nginx.conf && nginx -t && systemctl enable --now nginx && systemctl restart nginx'"
+Final /etc/nginx/nginx.conf
+Nginx
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log notice;
+pid /run/nginx.pid;
+include /usr/share/nginx/modules/*.conf;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+
+    upstream backend_apps {
+        server stapp01:5004;
+        server stapp02:5004;
+        server stapp03:5004;
+    }
+
+    server {
+        listen 80;
+        listen [::]:80;
+        server_name _;
+
+        location / {
+            proxy_pass http://backend_apps;
+        }
+    }
+}
+4. End-to-End Load Balancing Verification
+Send consecutive HTTP requests to http://stlb01:80 from jump-host to verify round-robin traffic distribution across all three backend nodes:
+
+Bash
+for i in {1..4}; do echo "=== Request $i ==="; curl -i -s http://stlb01:80; echo ""; done
+Terminal Execution Previews
+Preview 1: App Server Port & Service Audit
+Plaintext
+thor@jump-host ~$ sshpass -p 'Ir0nM@n' ssh -o StrictHostKeyChecking=no tony@stapp01 "echo 'Ir0nM@n' | sudo -S grep -E '^Listen' /etc/httpd/conf/httpd.conf && echo 'Ir0nM@n' | sudo -S systemctl is-active httpd"
+[sudo] password for tony: Listen 5004
+active
+
+thor@jump-host ~$ sshpass -p 'Am3ric@' ssh -o StrictHostKeyChecking=no steve@stapp02 "echo 'Am3ric@' | sudo -S grep -E '^Listen' /etc/httpd/conf/httpd.conf && echo 'Am3ric@' | sudo -S systemctl is-active httpd"
+[sudo] password for steve: Listen 5004
+active
+
+thor@jump-host ~$ sshpass -p 'BigGr33n' ssh -o StrictHostKeyChecking=no banner@stapp03 "echo 'BigGr33n' | sudo -S grep -E '^Listen' /etc/httpd/conf/httpd.conf && echo 'BigGr33n' | sudo -S systemctl is-active httpd"
+[sudo] password for banner: Listen 5004
+active
+Preview 2: Nginx Configuration Validation & Service Restart
+Plaintext
+thor@jump-host ~$ sshpass -p 'Mischi3f' ssh -o StrictHostKeyChecking=no loki@stlb01 "echo 'Mischi3f' | sudo -S bash -c 'printf \"user nginx;\nworker_processes auto;\nerror_log /var/log/nginx/error.log notice;\npid /run/nginx.pid;\ninclude /usr/share/nginx/modules/*.conf;\nevents {\n    worker_connections 1024;\n}\nhttp {\n    include /etc/nginx/mime.types;\n    default_type application/octet-stream;\n    upstream backend_apps {\n        server stapp01:5004;\n        server stapp02:5004;\n        server stapp03:5004;\n    }\n    server {\n        listen 80;\n        listen [::]:80;\n        server_name _;\n        location / {\n            proxy_pass http://backend_apps;\n        }\n    }\n}\n\" > /etc/nginx/nginx.conf && nginx -t && systemctl restart nginx'"
+[sudo] password for loki: nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+Preview 3: Round-Robin Load Balancing Verification (curl http://stlb01:80)
+Plaintext
+thor@jump-host ~$ for i in {1..4}; do echo "=== Request $i ==="; curl -i -s http://stlb01:80; echo ""; done
+=== Request 1 ===
+HTTP/1.1 200 OK
+Server: nginx/1.20.1
+Date: Fri, 11 Dec 2026 16:10:03 GMT
+Content-Type: text/html; charset=UTF-8
+Content-Length: 34
+Connection: keep-alive
+Last-Modified: Fri, 11 Dec 2026 16:02:50 GMT
+ETag: "22-6625dd2ebfb8d"
+Accept-Ranges: bytes
+
+Welcome to xFusionCorp Industries!
+=== Request 2 ===
+HTTP/1.1 200 OK
+Server: nginx/1.20.1
+Date: Fri, 11 Dec 2026 16:10:03 GMT
+Content-Type: text/html; charset=UTF-8
+Content-Length: 34
+Connection: keep-alive
+Last-Modified: Fri, 11 Dec 2026 16:02:50 GMT
+ETag: "22-6625dd2ef083b"
+Accept-Ranges: bytes
+
+Welcome to xFusionCorp Industries!
+=== Request 3 ===
+HTTP/1.1 200 OK
+Server: nginx/1.20.1
+Date: Fri, 11 Dec 2026 16:10:03 GMT
+Content-Type: text/html; charset=UTF-8
+Content-Length: 34
+Connection: keep-alive
+Last-Modified: Fri, 11 Dec 2026 16:02:50 GMT
+ETag: "22-6625dd2f24106"
+Accept-Ranges: bytes
+
+Welcome to xFusionCorp Industries!
+=== Request 4 ===
+HTTP/1.1 200 OK
+Server: nginx/1.20.1
+Date: Fri, 11 Dec 2026 16:10:03 GMT
+Content-Type: text/html; charset=UTF-8
+Content-Length: 34
+Connection: keep-alive
+Last-Modified: Fri, 11 Dec 2026 16:02:50 GMT
+ETag: "22-6625dd2ebfb8d"
+Accept-Ranges: bytes
+
+Welcome to xFusionCorp Industries!
+Troubleshooting Summary
+Issue Encountered	Root Cause	Resolution
+sudo: a terminal is required to read the password	Non-interactive SSH session lacked a TTY for sudo prompts.	Passed password via echo '<password>' | sudo -S.
+HTTP/1.1 400 Bad Request from Apache	Overriding proxy_set_header Host \$host with escaped quotes passed a malformed Host header to httpd.	Omitted custom Host override in location / so Nginx forwarded the valid upstream backend_apps host header.
+Multiline SSH paste truncation	Terminal input buffer dropped characters mid-stream during a multi-line heredoc over SSH.	Delivered the configuration cleanly in a single-line printf command.
