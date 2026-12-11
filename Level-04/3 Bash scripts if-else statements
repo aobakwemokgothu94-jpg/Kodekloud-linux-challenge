@@ -1,0 +1,172 @@
+# Automate MariaDB Database Provisioning & Backup via Bash Script
+
+## Overview
+To standardize and automate database administration workflows for the Nautilus DevOps team in **Stratos DC**, this task implements an idempotent Bash automation script (`/opt/scripts/database.sh`) on the Nautilus database server (`stdb01`). The script evaluates the existence of the `kodekloud_db01` MariaDB database, provisions the `kodekloud_roy` user with wildcard host access (`%`), conditionally imports an initial SQL dump (`/opt/db_backups/db.sql`) only when the database is empty, and exports a full logical backup (`/opt/db_backups/kodekloud_db01.sql`) via `mysqldump`.
+
+---
+
+## Architecture & Script Logic Flow
+
+- **Database Existence Check (`SHOW DATABASES LIKE`):** Queries MariaDB for `kodekloud_db01`. Prints `Database already exists` if present; otherwise creates the database and prints `Database kodekloud_db01 has been created`.
+- **User & Privilege Provisioning (`GRANT ALL PRIVILEGES`):** Ensures user `'kodekloud_roy'@'%'` exists with password `asdfgdsd` and holds full privileges across `kodekloud_db01.*`.
+- **Conditional Dump Import (`information_schema.tables`):** Counts existing tables inside `kodekloud_db01`. Prints `database is not empty` if tables exist; otherwise imports `/opt/db_backups/db.sql` and prints `imported database dump into kodekloud_db01 database`.
+- **Logical Backup Export (`mysqldump`):** Dumps the populated `kodekloud_db01` schema and data to `/opt/db_backups/kodekloud_db01.sql`.
+
+---
+
+## Infrastructure & Script Specification
+
+| Parameter / Component | Value | Purpose |
+| :--- | :--- | :--- |
+| **Target Host** | `stdb01` (`peter` / `root`) | Nautilus Database Server running MariaDB |
+| **Script Path** | `/opt/scripts/database.sh` | Executable Bash automation script (`chmod +x`) |
+| **Database Name** | `kodekloud_db01` | Target application database |
+| **Database User** | `'kodekloud_roy'@'%'` | Application user with wildcard host access (`%`) |
+| **Source Dump File** | `/opt/db_backups/db.sql` | Seed SQL dump imported when database has `0` tables |
+| **Output Backup File** | `/opt/db_backups/kodekloud_db01.sql` | Generated logical backup via `mysqldump` |
+
+---
+
+## Step-by-Step Implementation
+
+### 1. Connect to `stdb01` and Escalate to `root`
+SSH from `jump-host` into the database server and switch to `root`:
+
+```bash
+ssh peter@stdb01
+sudo -i
+2. Verify MariaDB Service & Existing Backup Directory
+Confirm mariadb is active, inspect /opt/db_backups/, and check existing databases:
+
+Bash
+systemctl is-active mariadb
+ls -la /opt/db_backups/
+mysql -e "SHOW DATABASES;"
+3. Create /opt/scripts/database.sh
+Create the target script directory and write /opt/scripts/database.sh:
+
+Bash
+mkdir -p /opt/scripts
+
+cat << 'EOF' > /opt/scripts/database.sh
+#!/bin/bash
+
+DB_NAME="kodekloud_db01"
+DB_USER="kodekloud_roy"
+DB_PASS="asdfgdsd"
+DUMP_INPUT="/opt/db_backups/db.sql"
+DUMP_OUTPUT="/opt/db_backups/kodekloud_db01.sql"
+
+# a. Check if the database already exists
+DB_EXISTS=$(mysql -N -s -e "SHOW DATABASES LIKE '${DB_NAME}';")
+
+if [ "$DB_EXISTS" == "$DB_NAME" ]; then
+    echo "Database already exists"
+else
+    mysql -e "CREATE DATABASE ${DB_NAME};"
+    echo "Database ${DB_NAME} has been created"
+fi
+
+# Create user with wildcard host '%' and grant full privileges
+mysql -e "CREATE USER IF NOT EXISTS '${DB_USER}'@'%' IDENTIFIED BY '${DB_PASS}';"
+mysql -e "GRANT ALL PRIVILEGES ON ${DB_NAME}.* TO '${DB_USER}'@'%';"
+mysql -e "FLUSH PRIVILEGES;"
+
+# b. Check if the database already contains tables
+TABLE_COUNT=$(mysql -N -s -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${DB_NAME}';")
+
+if [ "$TABLE_COUNT" -gt 0 ]; then
+    echo "database is not empty"
+else
+    mysql "${DB_NAME}" < "${DUMP_INPUT}"
+    echo "imported database dump into ${DB_NAME} database"
+fi
+
+# c. Take a mysqldump backup into /opt/db_backups/kodekloud_db01.sql
+mysqldump "${DB_NAME}" > "${DUMP_OUTPUT}"
+EOF
+4. Set Permissions, Execute & Verify Both Conditional Branches
+Make the script executable, run it to trigger the initial dump import and backup, audit the resulting tables/user/backup file, and execute a second run to verify idempotency:
+
+Bash
+chmod +x /opt/scripts/database.sh
+bash /opt/scripts/database.sh
+
+ls -lh /opt/db_backups/kodekloud_db01.sql
+mysql -e "USE kodekloud_db01; SHOW TABLES;"
+mysql -e "SELECT User, Host FROM mysql.user WHERE User='kodekloud_roy';"
+
+# Second execution to verify non-empty branch
+bash /opt/scripts/database.sh
+Terminal Execution Previews
+Preview 1: Pre-Flight Service & Directory Inspection
+Plaintext
+thor@jump-host ~$ ssh peter@stdb01
+The authenticity of host 'stdb01 (10.244.235.5)' can't be established.
+ED25519 key fingerprint is SHA256:hGwYF8NOprpNygndxE+lm96MGQfpFwMsAm+nChWBX20.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added 'stdb01' (ED25519) to the list of known hosts.
+peter@stdb01's password: 
+[peter@stdb01 ~]$ sudo -i
+[sudo] password for peter: 
+[root@stdb01 ~]# systemctl is-active mariadb
+ls -la /opt/db_backups/
+mysql -e "SHOW DATABASES;"
+active
+total 60
+drwxr-xr-x 2 root root  4096 Dec 11 17:39 .
+drwxr-xr-x 1 root root  4096 Dec 11 17:39 ..
+-rw-r--r-- 1 root root 46379 Dec 11 17:39 db.sql
++--------------------+
+| Database           |
++--------------------+
+| information_schema |
+| kodekloud_db01     |
+| mysql              |
+| performance_schema |
++--------------------+
+Preview 2: Initial Script Execution, Database Audit & Idempotency Check
+Plaintext
+[root@stdb01 ~]# chmod +x /opt/scripts/database.sh
+[root@stdb01 ~]# bash /opt/scripts/database.sh
+Database already exists
+imported database dump into kodekloud_db01 database
+
+[root@stdb01 ~]# ls -lh /opt/db_backups/kodekloud_db01.sql
+-rw-r--r-- 1 root root 44K Dec 11 17:41 /opt/db_backups/kodekloud_db01.sql
+
+[root@stdb01 ~]# mysql -e "USE kodekloud_db01; SHOW TABLES;"
++--------------------------+
+| Tables_in_kodekloud_db01 |
++--------------------------+
+| wp_commentmeta           |
+| wp_comments              |
+| wp_links                 |
+| wp_options               |
+| wp_postmeta              |
+| wp_posts                 |
+| wp_term_relationships    |
+| wp_term_taxonomy         |
+| wp_termmeta              |
+| wp_terms                 |
+| wp_usermeta              |
+| wp_users                 |
++--------------------------+
+
+[root@stdb01 ~]# mysql -e "SELECT User, Host FROM mysql.user WHERE User='kodekloud_roy';"
++---------------+------+
+| User          | Host |
++---------------+------+
+| kodekloud_roy | %    |
++---------------+------+
+
+[root@stdb01 ~]# bash /opt/scripts/database.sh
+Database already exists
+database is not empty
+Bash & SQL Reference Summary
+Construct / Flag	Role in Script
+mysql -N -s -e "..."	Suppresses column headers (-N) and ASCII table borders (-s) so query results assign cleanly to Bash variables.
+'kodekloud_roy'@'%'	Creates a MariaDB user permitted to authenticate from any client host (% wildcard).
+information_schema.tables	System metadata catalog queried with COUNT(*) to determine whether kodekloud_db01 already holds tables before importing db.sql.
+mysqldump "${DB_NAME}" > "${DUMP_OUTPUT}"	Exports the complete database schema and table rows into /opt/db_backups/kodekloud_db01.sql.
