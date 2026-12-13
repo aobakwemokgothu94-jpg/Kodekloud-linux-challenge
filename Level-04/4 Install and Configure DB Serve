@@ -1,0 +1,77 @@
+Setup MariaDB Database Server on Nautilus DB Server (stdb01)Task OverviewProvisioned and configured a MariaDB database server on the Nautilus DB Server (stdb01) in the Stratos Datacenter to host database kodekloud_db10 and grant full access to user kodekloud_roy for both local and remote connections.RequirementsInstall and configure MariaDB server (mariadb-server) on stdb01.Create a database named kodekloud_db10.Create a user named kodekloud_roy with password ksH85UJjhb.Grant full privileges (ALL PRIVILEGES) to kodekloud_roy on kodekloud_db10.*.Architecture & WorkflowPlaintext+-------------------+        SSH (thor)        +-------------------+       sudo su -       +------------------------+
+|  Jump Host        | -------------------------> |  Nautilus DB      | --------------------> |  root@stdb01           |
+|  jump-host        |    ssh peter@stdb01        |  Server (stdb01)  |  yum install mariadb  |  - mariadb-server 10.5 |
+|  (Stratos DC)     |    Pass: Sp!dy             |  10.244.244.181   |  systemctl enable     |  - DB: kodekloud_db10  |
++-------------------+                            +-------------------+                       |  - User: kodekloud_roy |
+                                                                                            +------------------------+
+Terminal Execution Previews1. SSH to stdb01, Escalate to root, and Install MariaDBPlaintextthor@jump-host ~$ ssh peter@stdb01
+The authenticity of host 'stdb01 (10.244.244.181)' can't be established.
+ED25519 key fingerprint is SHA256:N+8yMXbtWdYc0zF+GLmqiUuQtmsHCZxHbiY1fczxSLA.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added 'stdb01' (ED25519) to the list of known hosts.
+peter@stdb01's password: 
+[peter@stdb01 ~]$ sudo su -
+[sudo] password for peter: 
+[root@stdb01 ~]# yum install -y mariadb-server && systemctl enable --now mariadb
+Last metadata expiration check: 0:41:04 ago on Sat Dec 12 03:08:16 2026.
+Dependencies resolved.
+...
+Installed:
+  iproute-7.3.0-1.el9.x86_64                                                         
+  libaio-0.3.112-1.el9.x86_64                                                        
+  libbpf-2:1.5.0-3.el9.x86_64                                                        
+  mariadb-3:10.5.29-5.el9.x86_64                                                     
+  mariadb-backup-3:10.5.29-5.el9.x86_64                                              
+  mariadb-common-3:10.5.29-5.el9.x86_64                                              
+  mariadb-connector-c-3.2.6-2.el9.x86_64                                             
+  mariadb-connector-c-config-3.2.6-2.el9.noarch                                      
+  mariadb-errmsg-3:10.5.29-5.el9.x86_64                                              
+  mariadb-gssapi-server-3:10.5.29-5.el9.x86_64                                       
+  mariadb-server-3:10.5.29-5.el9.x86_64                                              
+  mariadb-server-utils-3:10.5.29-5.el9.x86_64                                        
+  perl-DBD-MariaDB-1.21-17.el9.x86_64                                                
+  perl-DBI-1.643-13.el9.x86_64                                                       
+  perl-File-Copy-2.34-484.el9.noarch                                                 
+  perl-Math-BigInt-1.9998.18-460.el9.noarch                                        
+  perl-Math-Complex-1.59-484.el9.noarch                                              
+  perl-Module-Load-0.36-4.el9.noarch                                               
+  perl-Sys-Hostname-1.23-484.el9.x86_64                                              
+  psmisc-23.4-3.el9.x86_64                                                           
+
+Complete!
+Created symlink /etc/systemd/system/mysql.service → /usr/lib/systemd/system/mariadb.service.
+Created symlink /etc/systemd/system/mysqld.service → /usr/lib/systemd/system/mariadb.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/mariadb.service → /usr/lib/systemd/system/mariadb.service.
+2. Create Database, User, Grants, and VerifyPlaintext[root@stdb01 ~]# mysql -u root << 'EOF'
+CREATE DATABASE kodekloud_db10;
+CREATE USER 'kodekloud_roy'@'localhost' IDENTIFIED BY 'ksH85UJjhb';
+CREATE USER 'kodekloud_roy'@'%' IDENTIFIED BY 'ksH85UJjhb';
+GRANT ALL PRIVILEGES ON kodekloud_db10.* TO 'kodekloud_roy'@'localhost';
+GRANT ALL PRIVILEGES ON kodekloud_db10.* TO 'kodekloud_roy'@'%';
+FLUSH PRIVILEGES;
+EOF
+[root@stdb01 ~]# mysql -u kodekloud_roy -p'ksH85UJjhb' -e "SHOW DATABASES; SHOW GRANTS;"
+Complete Command ScriptRun these commands sequentially from jump-host:Bash# 1. Connect from jump-host to stdb01 (password: Sp!dy)
+ssh peter@stdb01
+
+# 2. Switch to root user
+sudo su -
+
+# 3. Install MariaDB server and enable/start systemd service
+yum install -y mariadb-server && systemctl enable --now mariadb
+systemctl status mariadb
+
+# 4. Provision database, user accounts (localhost & remote wildcard), and privileges
+mysql -u root << 'EOF'
+CREATE DATABASE kodekloud_db10;
+CREATE USER 'kodekloud_roy'@'localhost' IDENTIFIED BY 'ksH85UJjhb';
+CREATE USER 'kodekloud_roy'@'%' IDENTIFIED BY 'ksH85UJjhb';
+GRANT ALL PRIVILEGES ON kodekloud_db10.* TO 'kodekloud_roy'@'localhost';
+GRANT ALL PRIVILEGES ON kodekloud_db10.* TO 'kodekloud_roy'@'%';
+FLUSH PRIVILEGES;
+EOF
+
+# 5. Verify database visibility and granted privileges
+mysql -u kodekloud_roy -p'ksH85UJjhb' -e "SHOW DATABASES; SHOW GRANTS;"
+TroubleshootingIssueCauseResolutionbash: mysql: command not foundmariadb-server was not installed yet or commands pasted during sudo su - password prompt were consumed as password input.Run yum install -y mariadb-server && systemctl enable --now mariadb first, then run the mysql -u root heredoc block.sudo su - swallows subsequent commandsTyping or pasting commands immediately after sudo su - while sudo waits for a password sends those lines to the password prompt.Run sudo su - alone first, enter Sp!dy, wait for [root@stdb01 ~]#, then run the next command.Remote app server connection deniedOnly 'kodekloud_roy'@'localhost' exists, or firewall/bind settings block remote access.Ensure 'kodekloud_roy'@'%' is created and granted privileges on kodekloud_db10.*, and verify firewalld / bind-address if connecting from another host.
