@@ -1,0 +1,101 @@
+# Host Static Websites on Apache (`httpd`) — Stratos Datacenter
+
+## Overview
+Configured **Application Server 1 (`stapp01`)** in the Stratos Datacenter to host two static websites (`blog` and `games`) using Apache HTTP Server (`httpd`) listening on custom port **8086**.
+
+---
+
+## Task Requirements
+1. Install the `httpd` package and its dependencies on `stapp01`.
+2. Configure Apache to listen and serve traffic on port `8086`.
+3. Transfer the website backups (`/home/thor/blog` and `/home/thor/games`) from `jump-host` to `stapp01` and serve them at:
+   - `http://localhost:8086/blog/`
+   - `http://localhost:8086/games/`
+4. Verify local accessibility for both endpoints using `curl`.
+
+---
+
+## Infrastructure Details
+
+| Role | Hostname | User | Target Path / Port |
+| :--- | :--- | :--- | :--- |
+| Jump Host | `jump-host` | `thor` | Source: `/home/thor/blog`, `/home/thor/games` |
+| App Server 1 | `stapp01` | `tony` / `root` | DocRoot: `/var/www/html/{blog,games}` on Port `8086` |
+
+---
+
+## Implementation Steps
+
+### 1. Transfer Website Backups from Jump Host
+Securely copied both website directories from `jump-host` to `/tmp/` on `stapp01`:
+```bash
+scp -r /home/thor/blog /home/thor/games tony@stapp01:/tmp/
+2. Install Apache (httpd)
+Connected to stapp01, elevated privileges to root, and installed httpd along with its dependencies:
+
+Bash
+ssh tony@stapp01
+sudo su -
+yum install -y httpd
+3. Configure Custom Port (8086)
+Updated the Listen directive in /etc/httpd/conf/httpd.conf from port 80 to 8086:
+
+Bash
+sed -i 's/^Listen 80$/Listen 8086/' /etc/httpd/conf/httpd.conf
+grep "^Listen" /etc/httpd/conf/httpd.conf
+4. Deploy Website Files & Set Permissions
+Moved both site directories into Apache's default DocumentRoot (/var/www/html/) and configured apache:apache ownership and 755 directory permissions:
+
+Bash
+mv /tmp/blog /var/www/html/
+mv /tmp/games /var/www/html/
+chown -R apache:apache /var/www/html/blog /var/www/html/games
+chmod -R 755 /var/www/html/blog /var/www/html/games
+5. Enable & Start httpd Service
+Started the Apache daemon and enabled it across system reboots:
+
+Bash
+systemctl enable --now httpd
+Terminal Previews & Verification
+File Transfer Preview (jump-host)
+Plaintext
+thor@jump-host ~$ scp -r /home/thor/blog /home/thor/games tony@stapp01:/tmp/
+tony@stapp01's password: 
+index.html                                         100%  117   349.3KB/s   00:00    
+index.html                                         100%  118   433.5KB/s   00:00    
+Port Configuration & Service Verification (stapp01)
+Plaintext
+[root@stapp01 ~]# grep "^Listen" /etc/httpd/conf/httpd.conf
+/etc/httpd/conf/httpd.conf:Listen 8086
+
+[root@stapp01 ~]# systemctl enable --now httpd
+Created symlink /etc/systemd/system/multi-user.target.wants/httpd.service → /usr/lib/systemd/system/httpd.service.
+Endpoint curl Verification (stapp01)
+Plaintext
+[root@stapp01 ~]# curl http://localhost:8086/blog/
+<!DOCTYPE html>
+<html>
+<body>
+
+<h1>KodeKloud</h1>
+
+<p>This is a sample page for our blog website</p>
+
+</body>
+</html>
+
+[root@stapp01 ~]# curl http://localhost:8086/games/
+<!DOCTYPE html>
+<html>
+<body>
+
+<h1>KodeKloud</h1>
+
+<p>This is a sample page for our games website</p>
+
+</body>
+</html>
+Troubleshooting & Notes
+Privilege Escalation: Ensure sudo su - is executed after the SSH login prompt completes so commands like yum install and systemctl run with root privileges.
+
+Permissions: Setting chown -R apache:apache and chmod -R 755 prevents 403 Forbidden errors when Apache serves static assets under /var/www/html/.
