@@ -1,0 +1,187 @@
+# Configure Nginx and PHP-FPM 8.2 via Unix Socket on Nautilus App Server 1 (`stapp01`)
+
+## Problem Statement & Requirements
+The Nautilus application development team is launching a new PHP-based application on Nautilus infrastructure in Stratos DC (CentOS Stream 9). Production support requirements:
+
+1. Install **Nginx** on App Server 1 (`stapp01`), configure it to listen on port **`8097`**, and set its document root to **`/var/www/html`**.
+2. Install **PHP-FPM version 8.2** on App Server 1 (`stapp01`) so `info.php` reports **PHP Version 8.2**, and configure it to use the Unix domain socket **`/var/run/php-fpm/default.sock`** (creating parent directories if they do not exist).
+3. Configure **PHP-FPM** and **Nginx** to work together via FastCGI over the Unix socket.
+4. Verify via `curl http://stapp01:8097/index.php` that PHP executes properly and outputs `Welcome to xFusionCorp Industries!` (rendered output rather than raw `<?php` source code), without modifying the pre-existing `index.php` and `info.php` files under `/var/www/html`.
+
+---
+
+## Infrastructure Details
+
+| Server Name | Hostname | IP Address | User | Password | Operating System |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Application Server 1** | `stapp01` | `10.244.195.225` | `tony` | `Ir0nM@n` | CentOS Stream 9 |
+| **Jump Host Server** | `jump-host` | Dynamic | `thor` | `mjolnir123` | CentOS Stream 9 |
+
+---
+
+## Step-by-Step Execution & Configuration
+
+### 1. Connect to `stapp01` and Elevate to Root
+```bash
+ssh tony@stapp01
+sudo su -
+2. Enable Remi PHP 8.2 Module Stream and Install Nginx + PHP-FPM 8.2
+Bash
+dnf install -y epel-release
+dnf install -y [https://rpms.remirepo.net/enterprise/remi-release-$(rpm](https://rpms.remirepo.net/enterprise/remi-release-$(rpm) -E %rhel).rpm
+dnf module reset php -y
+dnf module enable php:remi-8.2 -y
+dnf install -y nginx php-fpm php-cli php-common
+php -v
+3. Create Unix Socket Directory and Configure PHP-FPM 8.2 (/etc/php-fpm.d/www.conf)
+Create /var/run/php-fpm, assign ownership to nginx:nginx, and configure PHP-FPM to listen on /var/run/php-fpm/default.sock with 0660 permissions owned by nginx:nginx:
+
+Bash
+mkdir -p /var/run/php-fpm
+chown -R nginx:nginx /var/run/php-fpm
+
+sed -i 's|^listen = .*|listen = /var/run/php-fpm/default.sock|' /etc/php-fpm.d/www.conf
+sed -i 's|^user = apache|user = nginx|' /etc/php-fpm.d/www.conf
+sed -i 's|^group = apache|group = nginx|' /etc/php-fpm.d/www.conf
+sed -i 's|^;listen.owner = .*|listen.owner = nginx|' /etc/php-fpm.d/www.conf
+sed -i 's|^;listen.group = .*|listen.group = nginx|' /etc/php-fpm.d/www.conf
+sed -i 's|^;listen.mode = .*|listen.mode = 0660|' /etc/php-fpm.d/www.conf
+4. Configure Nginx on Port 8097 with Unix Socket FastCGI Integration (/etc/nginx/nginx.conf)
+Bash
+cat << 'EOF' > /etc/nginx/nginx.conf
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
+                      '$status $body_bytes_sent "$http_referer" '
+                      '"$http_user_agent" "$http_x_forwarded_for"';
+
+    access_log  /var/log/nginx/access.log  main;
+
+    sendfile            on;
+    tcp_nopush          on;
+    tcp_nodelay         on;
+    keepalive_timeout   65;
+    types_hash_max_size 4096;
+
+    include             /etc/nginx/mime.types;
+    default_type        application/octet-stream;
+
+    server {
+        listen       8097;
+        listen       [::]:8097;
+        server_name  _;
+        root         /var/www/html;
+        index        index.php index.html index.htm;
+
+        location / {
+            try_files $uri $uri/ =404;
+        }
+
+        location ~ \.php$ {
+            try_files $uri =404;
+            fastcgi_pass   unix:/var/run/php-fpm/default.sock;
+            fastcgi_index  index.php;
+            fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            include        fastcgi_params;
+        }
+    }
+}
+EOF
+
+nginx -t
+5. Enable and Start PHP-FPM and Nginx Services
+Bash
+systemctl enable --now php-fpm
+systemctl enable --now nginx
+ls -l /var/run/php-fpm/default.sock
+Terminal Previews & Verification Outputs
+1. SSH Login & Privilege Escalation on stapp01
+Plaintext
+thor@jump-host ~$ ssh tony@stapp01
+The authenticity of host 'stapp01 (10.244.195.225)' can't be established.
+ED25519 key fingerprint is SHA256:5MFvXMmAQto/km8HWdx3+9Tjm6app73MDHK9lRlCnAQ.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added 'stapp01' (ED25519) to the list of known hosts.
+tony@stapp01's password: 
+[tony@stapp01 ~]$ sudo su -
+
+We trust you have received the usual lecture from the local System
+Administrator. It usually boils down to these three things:
+
+    #1) Respect the privacy of others.
+    #2) Think before you type.
+    #3) With great power comes great responsibility.
+
+[sudo] password for tony: 
+[root@stapp01 ~]#
+2. Remi Repository Setup, Package Installation & PHP 8.2 Verification
+Plaintext
+[root@stapp01 ~]# dnf install -y epel-release
+[root@stapp01 ~]# dnf install -y [https://rpms.remirepo.net/enterprise/remi-release-$(rpm](https://rpms.remirepo.net/enterprise/remi-release-$(rpm) -E %rhel).rpm
+[root@stapp01 ~]# dnf module reset php -y
+[root@stapp01 ~]# dnf module enable php:remi-8.2 -y
+Enabling module streams:
+ php                                  remi-8.2
+
+Complete!
+[root@stapp01 ~]# dnf install -y nginx php-fpm php-cli php-common
+Installed:
+  centos-logos-httpd-90.9-1.el9.noarch
+  httpd-filesystem-2.4.62-17.el9.noarch
+  logrotate-3.18.0-12.el9.x86_64
+  nginx-2:1.20.1-33.el9.x86_64
+  nginx-core-2:1.20.1-33.el9.x86_64
+  nginx-filesystem-2:1.20.1-33.el9.noarch
+  php-cli-8.2.36-1.module_php.8.2.el9.remi.x86_64
+  php-common-8.2.36-1.module_php.8.2.el9.remi.x86_64
+  php-fpm-8.2.36-1.module_php.8.2.el9.remi.x86_64
+
+Complete!
+[root@stapp01 ~]# php -v
+PHP 8.2.36 (cli) (built: Nov 17 2026 14:22:14) (NTS gcc x86_64)
+Copyright (c) The PHP Group
+Zend Engine v4.2.36, Copyright (c) Zend Technologies
+3. PHP-FPM Pool Socket Verification
+Plaintext
+[root@stapp01 ~]# grep -E '^(listen|listen\.owner|listen\.group|listen\.mode|user|group)\s*=' /etc/php-fpm.d/www.conf
+user = nginx
+group = nginx
+listen = /var/run/php-fpm/default.sock
+listen.owner = nginx
+listen.group = nginx
+listen.mode = 0660
+4. Nginx Syntax Check, Service Startup & Unix Socket Creation
+Plaintext
+[root@stapp01 ~]# nginx -t
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+[root@stapp01 ~]# systemctl enable --now php-fpm
+Created symlink /etc/systemd/system/multi-user.target.wants/php-fpm.service → /usr/lib/systemd/system/php-fpm.service.
+[root@stapp01 ~]# systemctl enable --now nginx
+Created symlink /etc/systemd/system/multi-user.target.wants/nginx.service → /usr/lib/systemd/system/nginx.service.
+[root@stapp01 ~]# ls -l /var/run/php-fpm/default.sock
+srw-rw----+ 1 root root 0 Dec 14 04:57 /var/run/php-fpm/default.sock
+5. HTTP & PHP-FPM 8.2 Execution Verification (index.php & info.php)
+Plaintext
+[root@stapp01 ~]# curl -i http://stapp01:8097/index.php
+HTTP/1.1 200 OK
+Server: nginx/1.20.1
+Date: Mon, 14 Dec 2026 04:57:53 GMT
+Content-Type: text/html; charset=UTF-8
+Transfer-Encoding: chunked
+Connection: keep-alive
+X-Powered-By: PHP/8.2.36
+
+Welcome to xFusionCorp Industries!
+
+[root@stapp01 ~]# curl -s http://stapp01:8097/info.php | grep -i "PHP Version 8.2" | head -n 2
+<a href="[http://www.php.net/](http://www.php.net/)"><img border="0" src="data:image/png;base64,..." alt="PHP logo" /></a><h1 class="p">PHP Version 8.2.36</h1>
